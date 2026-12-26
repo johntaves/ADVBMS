@@ -129,7 +129,7 @@ void readData(i2c_master_dev_handle_t dev_handle) {
     if (v && v < RVALS_CNT) cs.tempExt = v/2-30;
   }
   cs.tempBd = BMSComputeTemp(mV1,false,cs.volts ? cs.volts : 3300,BCOEF,47000,51000);
-  //fprintf(stderr,"V: %d, Tb: %d, Tx: %d, D: %d, Ms: %lu\n",cs.volts,cs.tempBd,cs.tempExt,cs.draining, millis());
+  fprintf(stderr,"V: %d, Tb: %d, Tx: %d, D: %d, mV0: %lu Ms: %lu\n",cs.volts,cs.tempBd,cs.tempExt,cs.draining,mV0, millis());
 }
 void startAdvertising(NimBLEAdvertising *pAdvertising) {
   pAdvertising->addServiceUUID(NimBLEUUID((uint16_t)0x180F));

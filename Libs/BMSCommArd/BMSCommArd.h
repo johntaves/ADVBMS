@@ -14,6 +14,7 @@ enum Msg {
   FirstEvent,
   WatchDog,
   CellsOverDue,
+  MissingCell,
   ShuntOverDue,
   CellTopV,
   CellBotV,
@@ -24,7 +25,10 @@ enum Msg {
   PackTopT,
   PackBotT,
   HeaterOn,
-  HeaterOff,LastEvent,
+  HeaterOff,
+  ChgPctOn,
+  ChgPctOff,
+  LastEvent,
 
   FirstStr,Panic,DebugStr,LastStr,
 

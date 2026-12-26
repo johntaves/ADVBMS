@@ -28,6 +28,8 @@ uint8_t wifiDeadCnt=0;
 HTTPClient http;
 Ticker watchDog;
 struct tm curTime;
+#define HOSTNAME "TheBatt"
+#define APPW "Laser133"
 
 time_t lastEventTime=0;
 int curEvent=0;
@@ -62,6 +64,17 @@ String emailRes = "";
 
 uint8_t milliRolls=0;
 uint32_t lastMillis=0;
+struct OutMsg { uint16_t len; uint8_t data[sizeof(MaxData)]; };
+QueueHandle_t outQ;
+
+template <typename T>
+bool QueueSend(const T* m) {
+  static_assert(sizeof(T) <= sizeof(MaxData), "message too big");
+  OutMsg o;
+  o.len = sizeof(T);
+  memcpy(o.data, m, sizeof(T));
+  return xQueueSend(outQ, &o, 0) == pdTRUE;   // false if full, never blocks
+}
 
 Event* NextEvent(EventMsg* mp = nullptr) {
   Event* ep = &evts[curEvent++];
@@ -186,15 +199,12 @@ void net(AsyncWebServerRequest *request){
   request->send(response);
 }
 
-void limits(AsyncWebServerRequest *request){  
-  AMsg msg;
-  msg.cmd = StatQuery;
-  bool notRecd = BMSWaitFor(&msg,StatSets,200);
+void limits(AsyncWebServerRequest *request){
   AsyncResponseStream *response =
       request->beginResponseStream("application/json");
   DynamicJsonDocument doc(8192);
   JsonObject root = doc.to<JsonObject>();
-  root["notRecd"] = notRecd;
+  root["notRecd"] = statSets.cmd != StatSets;
   root["useCellC"]=statSets.useCellC;
   root["useBoardTemp"]=statSets.useBoardTemp;
   root["bdVolts"]=statSets.bdVolts;
@@ -224,15 +234,12 @@ void limits(AsyncWebServerRequest *request){
   request->send(response);
 }
 
-void relays(AsyncWebServerRequest *request){  
-  AMsg msg;
-  msg.cmd = StatQuery;
-  bool notRecd = BMSWaitFor(&msg,StatSets,200);
+void relays(AsyncWebServerRequest *request){
   AsyncResponseStream *response =
       request->beginResponseStream("application/json");
   DynamicJsonDocument doc(8192);
   JsonObject root = doc.to<JsonObject>();
-  root["notRecd"] = notRecd;
+  root["notRecd"] = statSets.cmd != StatSets;
   JsonArray rsArray = root.createNestedArray("relaySettings");
   for (uint8_t r = 0; r < RELAY_TOTAL; r++) {
     JsonObject rule1 = rsArray.createNestedObject();
@@ -306,15 +313,17 @@ void events(AsyncWebServerRequest *request){
   DynamicJsonDocument doc(8192);
   JsonObject root = doc.to<JsonObject>();
   JsonArray data = root.createNestedArray("events");
-  for (int i=curEvent-1;i != curEvent;i--) {
-    if (i < 0) i = MAX_EVENTS-1;
+  for (int n=0;n<MAX_EVENTS;n++) {
+    int i = (curEvent + n) % MAX_EVENTS;
     Event* ep = &evts[i];
     if (!ep->when)
-      break;
+      continue;
     JsonObject evt = data.createNestedObject();
     switch (ep->msg.cmd) {
       case WatchDog: evt["cmd"] = "Watch Dog"; break;
       case CellsOverDue: evt["cmd"] = "Cell Overdue"; break;
+      case MissingCell: evt["cmd"] = "Missing Cell"; break;
+      case ShuntOverDue: evt["cmd"] = "Shunt Over Due"; break;
       case CellTopV: evt["cmd"] = "Cell Over V"; break;
       case CellBotV: evt["cmd"] = "Cell Under V"; break;
       case CellTopT: evt["cmd"] = "Cell Over T"; break;
@@ -325,7 +334,8 @@ void events(AsyncWebServerRequest *request){
       case PackBotT: evt["cmd"] = "Pack Under T"; break;
       case HeaterOn: evt["cmd"] = "Heat On"; break;
       case HeaterOff: evt["cmd"] = "Heat Off"; break;
-      case ShuntOverDue: evt["cmd"] = "Shunt Over Due"; break;
+      case ChgPctOn: evt["cmd"] = "Chg % On"; break;
+      case ChgPctOff: evt["cmd"] = "Chg % Off"; break;
       case ConnCell: evt["cmd"] = "Connected"; break;
       case DiscCell: evt["cmd"] = "Disconnected"; break;
       default: evt["cmd"] = ep->msg.cmd; break;
@@ -345,14 +355,11 @@ void events(AsyncWebServerRequest *request){
 }
 
 void batt(AsyncWebServerRequest *request){
-  AMsg msg;
-  msg.cmd = DynQuery;
-  bool notRecd = BMSWaitFor(&msg,DynSets,200);
   AsyncResponseStream *response =
       request->beginResponseStream("application/json");
   DynamicJsonDocument doc(8192);
   JsonObject root = doc.to<JsonObject>();
-  root["notRecd"] = notRecd;
+  root["notRecd"] = dynSets.cmd != DynSets;
 
   root["BattAH"] = dynSets.BattAH;
   root["TopAmps"] = dynSets.TopAmps;
@@ -385,7 +392,7 @@ void saveOff(AsyncWebServerRequest *request) {
     if (r < C_RELAY_TOTAL) {
       msg.cmd = SetRelayOff;
       msg.val = r;
-      BMSSend(&msg);
+      QueueSend(&msg);
       rp = &statSets.relays[r];
     } else {
       rp = &relSets.relays[r - C_RELAY_TOTAL];
@@ -414,7 +421,7 @@ void doFullChg(uint16_t val) {
   msg.val = val;
   if (val)
     ResetCellsDiff();
-  BMSSend(&msg);
+  QueueSend(&msg);
 }
 void fullChg(AsyncWebServerRequest *request) {
   doFullChg(!st.doFullChg);
@@ -427,7 +434,7 @@ void dump(AsyncWebServerRequest *request) {
     dm.cmd = DumpCell;
     dm.cell = request->getParam("cell", true)->value().toInt();
     dm.secs = request->getParam("min", true)->value().toInt() * 60;
-    BMSSend(&dm);
+    QueueSend(&dm);
     AsyncResponseStream *response = request->beginResponseStream("application/json");
     DynamicJsonDocument doc(100);
     doc["success"] = true;
@@ -441,7 +448,7 @@ void forget(AsyncWebServerRequest *request) {
     SettingMsg dm;
     dm.cmd = ForgetCell;
     dm.val = request->getParam("cell", true)->value().toInt();
-    BMSSend(&dm);
+    QueueSend(&dm);
     AsyncResponseStream *response = request->beginResponseStream("application/json");
     DynamicJsonDocument doc(100);
     doc["success"] = true;
@@ -455,7 +462,7 @@ void doMove(AsyncWebServerRequest *request) {
     SettingMsg dm;
     dm.cmd = MoveCell;
     dm.val = request->getParam("cell", true)->value().toInt();
-    BMSSend(&dm);
+    QueueSend(&dm);
     AsyncResponseStream *response = request->beginResponseStream("application/json");
     DynamicJsonDocument doc(100);
     doc["success"] = true;
@@ -484,11 +491,6 @@ char *getUpTimeStr(uint32_t ms,uint8_t rolls) {
 }
 
 void fillStatusDoc(JsonVariant root) {
-  if (dynSets.cmd == Nada) {
-    AMsg msg;
-    msg.cmd = DynQuery;
-    BMSWaitFor(&msg,DynSets);
-  }
   root["uptimew"] = getUpTimeStr(millis(),milliRolls);
   root["uptimec"] = getUpTimeStr(st.lastMillis,st.milliRolls);
   root["now"]=time(nullptr);
@@ -535,7 +537,7 @@ void fillStatusDoc(JsonVariant root) {
   root["soc"] = spb;
   root["socvalid"] = st.stateOfChargeValid;
   root["BoardTemp"] = fromCel(st.curBoardTemp);
-  root["AmpTemp"] = fromCel(st.ampTemp/10);
+  root["AmpTemp"] = st.ampTemp;
   root["Temp1"] = fromCel(Temp1);
   root["Temp2"] = fromCel(Temp2);
   root["Gas"] = Gas;
@@ -671,7 +673,7 @@ void savelimits(AsyncWebServerRequest *request) {
     st.minPackCState = false;
   }
   writeRelaySet = true;
-  BMSSend(&statSets);
+  QueueSend(&statSets);
 
   sendSuccess(request);
 }
@@ -718,7 +720,7 @@ void saverelays(AsyncWebServerRequest *request) {
 
   }
   writeRelaySet = true;
-  BMSSend(&statSets);
+  QueueSend(&statSets);
 
   sendSuccess(request);
 }
@@ -785,7 +787,7 @@ void savecellset(AsyncWebServerRequest *request) {
   msg.cellSets.time = request->getParam("cellTime", true)->value().toInt();
   msg.cellSets.drainV = request->getParam("drainV", true)->value().toInt();
   dynSets.cellSets = msg.cellSets;
-  BMSSend(&msg);
+  QueueSend(&msg);
   sendSuccess(request);
 }
 
@@ -798,7 +800,7 @@ void saveItem(const AsyncWebServerRequest *request,const char* n,uint8_t cmd,uin
   msg.cmd = cmd;
   msg.val = p1->value().toInt();
   if (msg.val != val)
-    BMSSend(&msg);
+    QueueSend(&msg);
 }
 
 void savecapacity(AsyncWebServerRequest *request) {
@@ -810,8 +812,9 @@ void savecapacity(AsyncWebServerRequest *request) {
       SettingMsg msg;
       msg.cmd = SetResPwrOn;
       msg.val = rpo;
-      BMSSend(&msg);
+      QueueSend(&msg);
     }
+  AMsg q; q.cmd = DynQuery; QueueSend(&q);
   dynSets.resPwrOn = rpo;
   saveItem(request,"CurSOC",SetCurSOC,101);
   saveItem(request,"BattAH",SetBattAH,dynSets.BattAH);
@@ -873,16 +876,18 @@ void startServer() {
 
 void CheckWifi() {
   wifiMS = millis();
+//  Serial.printf("Check WIFI\n");
   if (WiFi.status() != WL_CONNECTED) {
     wifiDeadCnt++;
-    Serial.printf("WiFi not connected %d\n",wifiDeadCnt);
+//    Serial.printf("WiFi not connected %d\n",wifiDeadCnt);
     if (wifiDeadCnt >= 5) {
       if (WiFi.getMode() != WIFI_MODE_AP && WiFi.getMode() != WIFI_MODE_APSTA) {
          Serial.println("Starting AP");
-         WiFi.disconnect();
-        WiFi.softAP("TheBatt");
+        WiFi.disconnect();
+        WiFi.softAP(HOSTNAME,APPW);
         startServer();
       }
+      wifiDeadCnt = 0;
     } else {
       WiFi.disconnect();
       WiFi.reconnect();
@@ -897,13 +902,13 @@ void WiFiInit() {
   WiFi.persistent(false);
   WiFi.disconnect(true,true);
   WiFi.mode(WIFI_MODE_NULL);
-  WiFi.setHostname("TheBatt");
+  WiFi.setHostname(HOSTNAME);
   if (wifiSets.ssid[0] != 0) {
     Serial.printf("%s:%s\n",wifiSets.ssid,wifiSets.password);
     WiFi.begin(wifiSets.ssid,wifiSets.password);
     wifiDeadCnt = 0;
   } else {
-    WiFi.softAP("TheBatt");
+    WiFi.softAP(HOSTNAME,APPW);
   }
   Serial.printf("WIFI mode %d\n",WiFi.getMode());
 }
@@ -969,7 +974,7 @@ void checkTemps()
   if (!dynSets.resPwrOn)
     digitalWrite(RESISTOR_PWR,LOW);
   
-  getLocalTime(&curTime);
+  getLocalTime(&curTime,0);
   int curMin = (curTime.tm_hour * 60) + curTime.tm_min;
   for (int y=0;y<W_RELAY_TOTAL;y++) {
     RelaySettings *rp = &relSets.relays[y];
@@ -985,6 +990,10 @@ void checkTemps()
           tsp->hVal = st.cells[i].exTemp;
           tsp->cell = i;
         }
+      if (st.ampTemp < tsp->hVal) {
+        tsp->hVal = st.ampTemp;
+        tsp->cell = MAX_CELLS;
+      }
       if (tsp->hVal < rp->trip) tsp->heat = 1;
       else if (tsp->hVal > rp->rec) tsp->heat = -1;
     }
@@ -1149,7 +1158,11 @@ void WonSerData(const AMsg *mp)
       ep->msg.cell = ((SettingMsg*)mp)->val; }
       break;
     case StatSets: statSets = *(StatSetts*)mp; break;
-    case DynSets: dynSets = *(DynSetts*)mp; break;
+    case DynSets: 
+      dynSets = *(DynSetts*)mp;
+      if (dynSets.nCells > MAX_CELLS)
+        dynSets.nCells = MAX_CELLS;
+      break;
     case DebugStr:
       snprintf(debugstr,sizeof(debugstr),"%s",((StrMsg*)mp)->msg);
       break;
@@ -1188,7 +1201,7 @@ void setup() {
     wifiSets.apName[0] = 0;
     wifiSets.apPW[0] = 0;
   }
-//    strcpy(wifiSets.ssid,"Taves");
+//    strcpy(wifiSets.ssid,"Harper");
 //    strcpy(wifiSets.password,"scruffy2023");
 //    strcpy(wifiSets.ssid,"Eldorado Guest");
 //    strcpy(wifiSets.password,"mauisunset");
@@ -1226,7 +1239,6 @@ void setup() {
   GenUUID();
 
   smtpData.setSendCallback(emailCallback);
-  startServer();
   configTzTime("PST8PDT,M3.2.0,M11.1.0","pool.ntp.org");
   AMsg msg;
   msg.cmd = StatQuery;
@@ -1240,6 +1252,8 @@ void setup() {
   ArduinoOTA.begin();
   ResetCellsDiff();
   digitalWrite(BLUE_LED,0);
+  outQ = xQueueCreate(12, sizeof(OutMsg));   // about 5 KB
+  startServer();
 }
 
 void loop() {
@@ -1261,6 +1275,9 @@ void loop() {
     writeRelaySet = false;
   }
   BMSGetSerial();
+  static OutMsg o;
+  if (xQueueReceive(outQ, &o, 0) == pdTRUE)
+    BMSSendRaw(o.data, o.len);
 
   if (sendEmail && emailSetup && strlen(commSets.senderServer)) {
     if (!MailClient.sendMail(smtpData))

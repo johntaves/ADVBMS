@@ -280,7 +280,7 @@ function getSettings(s) {
             } else if (s == "cells") {
             } else if (s == "events") {
                 $('#eventTable > tbody').empty();
-                $.each(data.events, function (index, value) {
+                $.each(data.events.reverse(), function (index, value) {
                     $('#eventTable > tbody').append($('<tr>')
                         .append($('<td>').append(value.cmd))
                         .append($('<td>').append(new Date(1000 * value.when).toLocaleString()))

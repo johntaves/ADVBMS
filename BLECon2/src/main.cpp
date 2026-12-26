@@ -68,11 +68,14 @@ bool doShutOffNoStatus() {
   return !st.stateOfChargeValid || st.stateOfCharge < statSets.CellsOutMin || st.stateOfCharge > statSets.CellsOutMax;
 }
 
-void clearRelays() {
+bool clearRelays() {
+  bool ret = false;
   for (int i=0;i<C_RELAY_TOTAL;i++) {
+    ret |= st.previousRelayState[i] == HIGH;
     digitalWrite(relayPins[i], LOW);
     st.previousRelayState[i] = LOW;
   }
+  return ret;
 }
 
 void SendEvent(uint8_t cmd,uint16_t volts=0,int8_t temp=0,int cell=0,uint16_t ms=0,int relay=0,int xtra=0) {
@@ -166,8 +169,8 @@ void ConnectCell(int i) {
   NimBLEClient* pC = InitCell(i);
   if (cellBLE.addrs[i] == emptyAddress || pC->isConnected())
     return;
-  if (doShutOffNoStatus())
-    clearRelays();
+  if (doShutOffNoStatus() && clearRelays())
+    SendEvent(CellsOverDue,0,0,i);
   st.cells[i].conn = false;
   st.cells[i].volts = 0;
   cells[i].cellSentSet = false;
@@ -232,8 +235,8 @@ void CheckBLEScan() {
 //  Serial.printf("%d unpaired cells\n",missingCellCnt);
   if (dynSets.nCells && (dynSets.nCells > cellBLE.numCells || missingCellCnt) && !scanStart) {
     Serial.println("Starting scan");
-    if (doShutOffNoStatus())
-      clearRelays();
+    if (doShutOffNoStatus() && clearRelays())
+      SendEvent(CellsOverDue);
     pBLEScan->start(0,false,true);
     scanStart = millis();
   } else if (cellBLE.numCells == dynSets.nCells && !missingCellCnt && scanStart) {
@@ -484,7 +487,8 @@ void checkStatus()
         default:
           break;
         case Relay_Connect: relay[y] = (wasLoadsOff && loadsOff && st.lastMilliAmps < 0)
-         || (wasChgOff && chgOff && st.lastMilliAmps > 0)?LOW:HIGH; break;
+         || (wasChgOff && chgOff && st.lastMilliAmps > 0)?LOW:HIGH;
+         break;
         case Relay_Load:
           if (isFromOff(rp))
             relay[y] = HIGH;
@@ -495,10 +499,15 @@ void checkStatus()
           // else leave it as-is
           break;
         case Relay_Charge:
-          if (chgOff || (rp->doSoC && (!st.stateOfChargeValid || st.stateOfCharge > rp->trip)))
+          if (chgOff || (rp->doSoC && (!st.stateOfChargeValid || st.stateOfCharge > rp->rec))) {
             relay[y] = LOW; // off
-          else if (!rp->doSoC || (rp->doSoC && st.stateOfChargeValid && st.stateOfCharge < rp->rec))
+            if (!wasChgOff && rp->doSoC) SendEvent(ChgPctOff,packV,0,st.lastMilliAmps/1000,st.stateOfCharge,y,rp->rec);
+            chgOff = true;
+          } else if (!rp->doSoC || (rp->doSoC && st.stateOfChargeValid && st.stateOfCharge < rp->trip)) {
             relay[y] = HIGH; // on
+            if (wasChgOff && rp->doSoC) SendEvent(ChgPctOn,packV,0,st.lastMilliAmps/1000,st.stateOfCharge,y,rp->trip);
+            chgOff = false;
+          }
           // else leave it as-is
           break;
         case Relay_Heat: {
@@ -812,7 +821,7 @@ void RecCAN(int packetSize) {
         st.lastMilliAmps = val;
         break;
       case 0xF2:
-        st.ampTemp = val;
+        st.ampTemp = val/10;
         break;
       case 0xF3: // voltage
         st.lastPackMilliVolts = val;
@@ -869,6 +878,7 @@ void setup() {
   setBattAH();
 
   st.stateOfChargeValid = false;
+  st.ampTemp = 300; // so when testing or before getting the value, we don't turn on heat
   lastTrip = 0;
   st.doFullChg = true;
   InitCells();
