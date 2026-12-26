@@ -55,7 +55,7 @@ struct DispSettings {
 #define MAX_EVENTS 20
 struct Event {
   EventMsg msg;
-  time_t when;
+  uint32_t when;
 };
 
 #endif

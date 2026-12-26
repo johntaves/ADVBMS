@@ -53,9 +53,9 @@
     </div>
     <div id="content">
         <div id="cells">
-            <div id="BurnDur" class="stat"><div><label for="DurH">Burn Hr:</label></label><input id="DurH" type="number" value="0" /></div>
+            <div id="BurnDur" class="stat"><div><label for="DurH">Burn Hr:</label><input id="DurH" type="number" value="0" /></div>
                 <div><label for="DurM">Min:</label><input id="DurM" type="number" value="1" /></div></div>
-            <div id="YScale" class="stat"><div><label for="maxY">Max Y:</label></label><input id="maxY" type="text" value="3.6" /></div>
+            <div id="YScale" class="stat"><div><label for="maxY">Max Y:</label><input id="maxY" type="text" value="3.6" /></div>
                 <div><label for="minY">Min Y:</label><input id="minY" type="text" value="3.1" /></div></div>
             <div id="cellsRow"><div id="cellTV" style="display: none;" class="stat"><div class="h">Temp</div><div class="t"></div><a class="v"></a></div></div>
             <div id="cellDiv">
@@ -127,15 +127,15 @@
                 </div>
                 <div class="limits">
                     <label class="field" for="ShuntErrTime">Shunt Fail Time (ms):</label>
-                    <input type="number" name="ShuntErrTime" value="500" maxlength="10" />
+                    <input type="number" name="ShuntErrTime" id="ShuntErrTime" value="500" maxlength="10" />
                 </div>
                 <div class="limits">
                     <label class="field" for="MainID">Main ID:</label>
-                    <input type="number" name="MainID" value="3" maxlength="1" />
+                    <input type="number" name="MainID" id="MainID" value="3" maxlength="1" />
                 </div>
                 <div class="limits">
                     <label class="field" for="PVID">PV ID:</label>
-                    <input type="number" name="PVID" value="4" maxlength="1" />
+                    <input type="number" name="PVID" id="PVID" value="4" maxlength="1" />
                 </div>
             If you turn off all of these, you'd better make sure it won't freeze or overheat.
                 <div><input id="useBoardTemp" name="useBoardTemp" type="checkbox" /><label for="useBoardTemp">Use board temperature: </label></div>
@@ -178,9 +178,9 @@
                         <label for="CurSOC">Capacity (%):</label>
                         <input type="number" name="CurSOC" id="CurSOC" value="" maxlength="3" /> Leave empty for no change.
                     </div>
-                    <div><label for="socLastAdj">Last SoC Adj (mAh):</label>&nbsp;<span id="socLastAdj"></span></div>
-                    <div><label for="BatAHMeasured">Measured Capacity (Ah):</label>&nbsp;<span id="BatAHMeasured"></span></div>
-                    <div><label for="mVDiff">sum of cells - pack (mV):</label>&nbsp;<span id="mVDiff"></span></div>
+                    <div><label for="socLastAdj">Last SoC Adj (mAh):</label>&nbsp;<output id="socLastAdj" aria-live="off"></output></div>
+                    <div><label for="BatAHMeasured">Measured Capacity (Ah):</label>&nbsp;<output id="BatAHMeasured" aria-live="off"></output></div>
+                    <div><label for="mVDiff">sum of cells - pack (mV):</label>&nbsp;<output id="mVDiff" aria-live="off"></output></div>
 
                     <div>
                         <label for="BattAH">Capacity (Ah):</label>
@@ -195,11 +195,11 @@
                         <input type="number" name="nCells" id="nCells" value="" required="" maxlength="5" />
                     </div>
             <div><label for="cellCnt"># Samples:</label>
-                    <input name="cellCnt" type="number"/></div>
+                    <input name="cellCnt" id="cellCnt" type="number"/></div>
                     <div><label for="cellDelay">Pwr Delay:</label>
-                        <input name="cellDelay" type="number"/></div>
+                        <input name="cellDelay" id="cellDelay" type="number"/></div>
                     <div><label for="resPwrOn">Leave Pwr On:</label>
-                        <input name="resPwrOn" type="checkbox"/></div>
+                        <input name="resPwrOn" id="resPwrOn" type="checkbox"/></div>
                     <div>
 
                     <div class="buttonhold"><input type="submit" value="Save Settings"/></div>
@@ -211,9 +211,9 @@
                     <div>Bal Diff(s):&nbsp;<span class="s"></span></div></div></div>
             <form method="POST" action="savecellset" autocomplete="off">
                     <div><label for="cellTime">Sample Time:</label>
-                    <input name="cellTime" type="number"/></div>
+                    <input name="cellTime" id="cellTime" type="number"/></div>
                     <div><label for="drainV">Balance (mV):</label>
-                    <input name="drainV" type="number" min="0" max="5000" step="10"/></div>
+                    <input name="drainV" id="drainV" type="number" min="0" max="5000" step="10"/></div>
                 </div>
                 <div class="buttonhold"><input type="submit" value="Save settings" /></div>
             </form>
@@ -221,38 +221,38 @@
         <div id="net">
             <form method="POST" action="saveemail" autocomplete="off">
                 <div><label for="email">Alert Email:</label>
-                    <input name="email" type="text"/></div>
+                    <input name="email" id="email" type="text"/></div>
                 <div><label for="senderEmail">Sender Email:</label>
-                    <input name="senderEmail" type="text"/></div>
+                    <input name="senderEmail" id="senderEmail" type="text"/></div>
                 <div><label for="senderPW">Password:</label>
-                    <input name="senderPW" type="password"/></div>
+                    <input name="senderPW" id="senderPW" type="password"/></div>
                 <div><label for="senderServer">Server:</label>
-                    <input name="senderServer" type="text"/></div>
+                    <input name="senderServer" id="senderServer" type="text"/></div>
                 <div><label for="senderPort">Port:</label>
-                    <input name="senderPort" type="number"/></div>
+                    <input name="senderPort" id="senderPort" type="number"/></div>
                 <div><label for="senderSubject">Subject:</label>
-                    <input name="senderSubject" type="text"/></div>
+                    <input name="senderSubject" id="senderSubject" type="text"/></div>
                 <div><label for="logEmail">Logging Email:</label>
-                    <input name="logEmail" type="text"/></div>
+                    <input name="logEmail" id="logEmail" type="text"/></div>
                 <div><label for="logPW">Logging Password:</label>
-                    <input name="logPW" type="password"/></div>
+                    <input name="logPW" id="logPW" type="password"/></div>
                 <div><label for="doLogging">Enable Logging:</label>
-                    <input name="doLogging" type="checkbox"/></div>
+                    <input name="doLogging" id="doLogging" type="checkbox"/></div>
                 <div class="buttonhold"><input type="submit" value="Save settings" /></div>
-                <div class="buttonhold"><button id="email">Test EMail</button></div>
+                <div class="buttonhold"><button id="testEmail" type="button">Test EMail</button></div>
             </form>
             <form method="POST" action="savewifi" autocomplete="off">
                 <div><label for="apName">This AP Name:</label>
-                    <input name="apName" type="text"/></div>
+                    <input name="apName" id="apName" type="text"/></div>
                 <div><label for="apPW">This AP Passphrase:</label>
-                    <input name="apPW" type="text"/></div>
+                    <input name="apPW" id="apPW" type="text"/></div>
                 <div>
                     <label for="ssid">Network Name:</label>
-                    <input name="ssid" type="text"/>
+                    <input name="ssid" id="ssid" type="text"/>
                 </div>
                 <div>
                     <label for="password">Password:</label>
-                    <input name="password" type="text"/>
+                    <input name="password" id="password" type="text"/>
                 </div>
                 <div class="buttonhold"><input type="submit" value="Save settings" /></div>
             </form>

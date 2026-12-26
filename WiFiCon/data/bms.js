@@ -1,5 +1,5 @@
 $(function () {
-    $("#email").click(function(event) {
+    $("#testEmail").click(function(event) {
         $.ajax({
             type: "POST",
             url: "/email",
@@ -283,7 +283,7 @@ function getSettings(s) {
                 $.each(data.events.reverse(), function (index, value) {
                     $('#eventTable > tbody').append($('<tr>')
                         .append($('<td>').append(value.cmd))
-                        .append($('<td>').append(new Date(1000 * value.when).toLocaleString()))
+                        .append($('<td>').append(getEventTime(data.uptimew, value.when)))
                         .append($('<td>').append(value.cell))
                         .append($('<td>').append(value.tC))
                         .append($('<td>').append(value.mV))
@@ -354,6 +354,35 @@ function formatNum(n,d) {
     return n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
 }
 
+function formatUpTime(s) {
+  var yrs = Math.trunc(s / (365*24*60*60));
+  s %= (365*24*60*60);
+  var days = Math.trunc(s / (24*60*60));
+  s %= (24*60*60);
+  var hrs = String(Math.trunc(s / (60*60))).padStart(2,'0');
+  s %= (60*60);
+  var min = String(Math.trunc(s / 60)).padStart(2,'0');
+  s %= 60;
+  s = String(s).padStart(2,'0');
+
+  if (yrs) 
+    return `${yrs}y ${days}d`;
+  else if (days)
+    return `${days}d ${hrs}h`;
+  return `${hrs}:${min}:${s}`;
+}
+
+function getEventTime(ut,et) {
+    return new Intl.DateTimeFormat('en-US', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true
+    }).format( new Date(Date.now() - (1000 * (ut-et))));
+}
+
 function queryBMS() {
     var pollFreq = 2000;
     var histSize = 100;
@@ -362,7 +391,7 @@ function queryBMS() {
         else $("#debugstr").hide();
         if (data.lastEventTime) {
             $("#lastEventTime").show();
-            $("#lastEventTime a").html(new Date(1000 * data.lastEventTime).toLocaleString());
+            $("#lastEventTime a").html(getEventTime(data.uptimew, data.lastEventTime));
         } else $("#lastEventTime").hide();
 
         if (data.RELAY_TOTAL && !RELAY_TOTAL) {
@@ -478,8 +507,8 @@ function queryBMS() {
         if (val == 200) $("#Gas .v").html("");
         else $("#Gas .v").html(val + '%');
 
-        $("#uptimec .v").html(data.uptimec);
-        $("#uptimew .v").html(data.uptimew);
+        $("#uptimec .v").html(formatUpTime(data.uptimec));
+        $("#uptimew .v").html(formatUpTime(data.uptimew));
 
         $("#nocontroller").hide();
 
@@ -709,7 +738,7 @@ function Setup() {
                         lab.html(LIMITNames[2][l2] + ' ' + LIMITNames[1][l1] + ' ' + LIMITNames[0][l0]);
                     }
                     var inp=temp.find("input");
-                    inp.attr("for",id);
+                    lab.attr("for",id);
                     inp.attr("id",id);
                     inp.attr("name",id);
                     d.append(temp.children());

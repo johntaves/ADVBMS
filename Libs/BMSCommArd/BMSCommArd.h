@@ -14,6 +14,7 @@ enum Msg {
   FirstEvent,
   WatchDog,
   CellsOverDue,
+  CellScanning,
   MissingCell,
   ShuntOverDue,
   CellTopV,
@@ -44,7 +45,8 @@ enum Msg {
   ForgetCell,
   ConnCell,
   DiscCell,
-  MoveCell
+  MoveCell,
+  Rebooted
 
 };
 

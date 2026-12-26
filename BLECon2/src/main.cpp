@@ -78,7 +78,7 @@ bool clearRelays() {
   return ret;
 }
 
-void SendEvent(uint8_t cmd,uint16_t volts=0,int8_t temp=0,int cell=0,uint16_t ms=0,int relay=0,int xtra=0) {
+void SendEvent(uint8_t cmd,uint8_t cell=MAX_CELLS,uint16_t volts=0,int8_t temp=0,uint16_t ms=0,int relay=0,int xtra=0) {
   EventMsg evt;
   evt.cmd = cmd;
   evt.cell = cell;
@@ -170,7 +170,7 @@ void ConnectCell(int i) {
   if (cellBLE.addrs[i] == emptyAddress || pC->isConnected())
     return;
   if (doShutOffNoStatus() && clearRelays())
-    SendEvent(CellsOverDue,0,0,i);
+    SendEvent(CellsOverDue,i);
   st.cells[i].conn = false;
   st.cells[i].volts = 0;
   cells[i].cellSentSet = false;
@@ -236,7 +236,7 @@ void CheckBLEScan() {
   if (dynSets.nCells && (dynSets.nCells > cellBLE.numCells || missingCellCnt) && !scanStart) {
     Serial.println("Starting scan");
     if (doShutOffNoStatus() && clearRelays())
-      SendEvent(CellsOverDue);
+      SendEvent(CellScanning);
     pBLEScan->start(0,false,true);
     scanStart = millis();
   } else if (cellBLE.numCells == dynSets.nCells && !missingCellCnt && scanStart) {
@@ -340,7 +340,7 @@ void checkStatus()
   {
     if (!st.cells[i].conn || !st.cells[i].volts || (millis() - cells[i].cellLast) > (1000*(uint32_t)statSets.CellsOutTime)) {
       if (!cellsOverDue)
-        SendEvent(CellsOverDue,st.cells[i].volts,st.cells[i].bdTemp,i,millis() - cells[i].cellLast);
+        SendEvent(CellsOverDue,i,st.cells[i].volts,st.cells[i].bdTemp,millis() - cells[i].cellLast);
       cellsOverDue = true;
       st.cells[i].conn = false;
       continue;
@@ -354,7 +354,7 @@ void checkStatus()
     if (cellV > statSets.limits[LimitConsts::Volt][LimitConsts::Cell][LimitConsts::Max][LimitConsts::Trip]) {
       if (!st.maxCellVState) {
         if (!hitTop)
-          SendEvent(CellTopV,cellV,cellT,i);
+          SendEvent(CellTopV,i,cellV,cellT);
         hitTop = true;
       }
       st.maxCellVState = true;
@@ -365,7 +365,7 @@ void checkStatus()
     if (cellV < statSets.limits[LimitConsts::Volt][LimitConsts::Cell][LimitConsts::Min][LimitConsts::Trip]) {
       if (!st.minCellVState) {
         if (!hitUnder)
-          SendEvent(CellBotV,cellV,cellT,i);
+          SendEvent(CellBotV,i,cellV,cellT);
         hitUnder = true;
       }
       st.minCellVState = true;
@@ -376,7 +376,7 @@ void checkStatus()
     if (statSets.useCellC && cellT != -40) {
       if (cellT > statSets.limits[LimitConsts::Temp][LimitConsts::Cell][LimitConsts::Max][LimitConsts::Trip]) {
         if (!st.maxCellCState)
-          SendEvent(CellTopT,cellV,cellT,i);
+          SendEvent(CellTopT,i,cellV,cellT);
         st.maxCellCState = true;
       }
 
@@ -385,7 +385,7 @@ void checkStatus()
 
       if (cellT < statSets.limits[LimitConsts::Temp][LimitConsts::Cell][LimitConsts::Min][LimitConsts::Trip]) {
         if (!st.minCellCState)
-          SendEvent(CellBotT,cellV,cellT,i);
+          SendEvent(CellBotT,i,cellV,cellT);
         st.minCellCState = true;
       }
       if (cellT < statSets.limits[LimitConsts::Temp][LimitConsts::Cell][LimitConsts::Min][LimitConsts::Rec])
@@ -422,7 +422,7 @@ void checkStatus()
   if (packV < statSets.limits[LimitConsts::Volt][LimitConsts::Pack][LimitConsts::Min][LimitConsts::Trip]) {
     if (!st.minPackVState) {
       if (!hitUnder)
-        SendEvent(PackBotV,st.lastPackMilliVolts);
+        SendEvent(PackBotV,MAX_CELLS,st.lastPackMilliVolts);
       hitUnder = true;
     }
     st.minPackVState = true;
@@ -501,11 +501,11 @@ void checkStatus()
         case Relay_Charge:
           if (chgOff || (rp->doSoC && (!st.stateOfChargeValid || st.stateOfCharge > rp->rec))) {
             relay[y] = LOW; // off
-            if (!wasChgOff && rp->doSoC) SendEvent(ChgPctOff,packV,0,st.lastMilliAmps/1000,st.stateOfCharge,y,rp->rec);
+            if (!wasChgOff && rp->doSoC) SendEvent(ChgPctOff,MAX_CELLS,packV,0,0,y,st.stateOfCharge);
             chgOff = true;
           } else if (!rp->doSoC || (rp->doSoC && st.stateOfChargeValid && st.stateOfCharge < rp->trip)) {
             relay[y] = HIGH; // on
-            if (wasChgOff && rp->doSoC) SendEvent(ChgPctOn,packV,0,st.lastMilliAmps/1000,st.stateOfCharge,y,rp->trip);
+            if (wasChgOff && rp->doSoC) SendEvent(ChgPctOn,MAX_CELLS,packV,0,0,y,st.stateOfCharge);
             chgOff = false;
           }
           // else leave it as-is

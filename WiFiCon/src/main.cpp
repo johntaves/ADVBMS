@@ -31,7 +31,7 @@ struct tm curTime;
 #define HOSTNAME "TheBatt"
 #define APPW "Laser133"
 
-time_t lastEventTime=0;
+uint32_t lastEventTime=0;
 int curEvent=0;
 uint8_t curDay = 0;
 Event evts[MAX_EVENTS];
@@ -76,6 +76,15 @@ bool QueueSend(const T* m) {
   return xQueueSend(outQ, &o, 0) == pdTRUE;   // false if full, never blocks
 }
 
+uint32_t getUpTimeSec(uint32_t ms,uint8_t rolls) {
+  uint32_t s = (rolls * 4294967ul) + (ms/1000ul);
+  return s ? s : 1;
+}
+
+uint32_t getUpTimeSec() {
+  return getUpTimeSec(millis(),milliRolls);
+}
+
 Event* NextEvent(EventMsg* mp = nullptr) {
   Event* ep = &evts[curEvent++];
   if (curEvent == MAX_EVENTS)
@@ -90,9 +99,20 @@ Event* NextEvent(EventMsg* mp = nullptr) {
     ep->msg.relay = 0;
     ep->msg.xtra = 0;
   }
-  ep->when = time(nullptr);
-  lastEventTime = ep->when;
+  ep->when = lastEventTime = getUpTimeSec();
   return ep;
+}
+
+void NewEvent(uint8_t cmd,int cell=0,uint16_t volts=0,int8_t temp=0,uint16_t ms=0,int relay=0,int xtra=0) {
+  Event* ep = NextEvent();
+  ep->msg.cmd = cmd;
+  ep->msg.cell = cell;
+  ep->msg.mV = volts;
+  ep->msg.tC = temp;
+  ep->msg.relay = relay;
+  ep->msg.xtra = xtra;
+  ep->msg.ms = ms;
+  ep->msg.amps = (int16_t)(st.lastMilliAmps/1000);
 }
 
 void clearRelays() {
@@ -307,17 +327,32 @@ void temps(AsyncWebServerRequest *request)
   request->send(response);
 }
 
+const char* resetReasonStr(uint8_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:   return "_power on";
+    case ESP_RST_EXT:       return "_external pin";
+    case ESP_RST_SW:        return "_software restart";
+    case ESP_RST_PANIC:     return "_crash (panic/abort)";
+    case ESP_RST_INT_WDT:   return "_interrupt watchdog";
+    case ESP_RST_TASK_WDT:  return "_task watchdog";
+    case ESP_RST_WDT:       return "_other watchdog";
+    case ESP_RST_DEEPSLEEP: return "_deep sleep wake";
+    case ESP_RST_BROWNOUT:  return "_brownout (low power)";
+    default:                return "_unknown";
+  }
+}
+
 void events(AsyncWebServerRequest *request){  
   AsyncResponseStream *response =
       request->beginResponseStream("application/json");
   DynamicJsonDocument doc(8192);
   JsonObject root = doc.to<JsonObject>();
+  root["uptimew"] = getUpTimeSec();
   JsonArray data = root.createNestedArray("events");
   for (int n=0;n<MAX_EVENTS;n++) {
     int i = (curEvent + n) % MAX_EVENTS;
     Event* ep = &evts[i];
-    if (!ep->when)
-      continue;
+    if (!ep->when) continue;
     JsonObject evt = data.createNestedObject();
     switch (ep->msg.cmd) {
       case WatchDog: evt["cmd"] = "Watch Dog"; break;
@@ -338,6 +373,7 @@ void events(AsyncWebServerRequest *request){
       case ChgPctOff: evt["cmd"] = "Chg % Off"; break;
       case ConnCell: evt["cmd"] = "Connected"; break;
       case DiscCell: evt["cmd"] = "Disconnected"; break;
+      case Rebooted: evt["cmd"] = resetReasonStr(ep->msg.xtra); break;
       default: evt["cmd"] = ep->msg.cmd; break;
     }
     evt["cell"] = ep->msg.cell;
@@ -470,29 +506,10 @@ void doMove(AsyncWebServerRequest *request) {
     request->send(response);
   } else request->send(500, "text/plain", "Missing parameters");
 }
-char *getUpTimeStr(uint32_t ms,uint8_t rolls) {
-  uint32_t upsecs = (rolls * 4294967ul) + (ms/1000ul);
-  int yrs = upsecs / (365ul*24*60*60);
-  upsecs %= (365ul*24*60*60);
-  int days = upsecs / (24ul*60*60);
-  upsecs %= (24ul*60*60);
-  int hrs = upsecs / (60*60);
-  upsecs %= (60*60);
-  int min = upsecs / 60;
-  upsecs %= 60;
-
-  if (yrs) 
-    snprintf(spb,sizeof(spb),"%dy %dd",yrs,days);
-  else if (days)
-    snprintf(spb,sizeof(spb),"%dd %dh",days, hrs);
-  else 
-    snprintf(spb,sizeof(spb),"%02d:%02d:%02d",hrs,min,upsecs % 60);
-  return spb;
-}
 
 void fillStatusDoc(JsonVariant root) {
-  root["uptimew"] = getUpTimeStr(millis(),milliRolls);
-  root["uptimec"] = getUpTimeStr(st.lastMillis,st.milliRolls);
+  root["uptimew"] = getUpTimeSec();
+  root["uptimec"] = getUpTimeSec(st.lastMillis,st.milliRolls);
   root["now"]=time(nullptr);
   root["debugstr"] = debugstr;
   if (lastEventTime)
@@ -814,12 +831,13 @@ void savecapacity(AsyncWebServerRequest *request) {
       msg.val = rpo;
       QueueSend(&msg);
     }
-  AMsg q; q.cmd = DynQuery; QueueSend(&q);
   dynSets.resPwrOn = rpo;
   saveItem(request,"CurSOC",SetCurSOC,101);
   saveItem(request,"BattAH",SetBattAH,dynSets.BattAH);
   saveItem(request,"TopAmps",SetTopAmps,dynSets.TopAmps);
   saveItem(request,"nCells",SetNCells,dynSets.nCells);
+  AMsg q; q.cmd = DynQuery;
+  QueueSend(&q);
   sendSuccess(request);
 }
 
@@ -967,8 +985,7 @@ void checkTemps()
   // 180 is known R, * 100 to get %
   uint32_t v = BMSReadVoltage(GAS,dynSets.cnt);
 //  Serial.printf("G: %d %d %d\n",statSets.bdVolts,v,((v * 18000) / (statSets.bdVolts - v)));
-  if (v > 1210)
-    Gas = 200;
+  if (v > 1210 || statSets.bdVolts <= v) Gas = 200;
   else Gas = ((v * 18000) / (statSets.bdVolts - v)) / 120; // should be a 90ohm
 //  Serial.printf("2: %d %d\n",vp,Temp2);
   if (!dynSets.resPwrOn)
@@ -1034,47 +1051,24 @@ void checkTemps()
     ThermState* tsp = &thermState[y];
     if (rp->off) {
       digitalWrite(relayPins[y], LOW);
-      if (previousRelayState[y] == HIGH) {
-        Event *ep = NextEvent();
-        ep->msg.cmd = HeaterOff;
-        ep->msg.amps = previousHeaterOnSource[y];
-        ep->msg.cell = MAX_CELLS;
-      }
+      if (previousRelayState[y] == HIGH)
+        NewEvent(HeaterOff,MAX_CELLS,0,0,0,y+C_RELAY_TOTAL,previousHeaterOnSource[y]);
       previousHeaterOnSource[y] = Relay_Unused;
       previousRelayState[y] = LOW;
     } else if (previousRelayState[y] == LOW) {
       if (tsp->heat > 0 || tsp->therm > 0) {
-        Event* ep = NextEvent();
-        ep->msg.cmd = HeaterOn;
-        ep->msg.relay = y;
-        if (tsp->heat > 0) {
-          ep->msg.cell = tsp->cell;
-          ep->msg.tC = tsp->hVal;
-          ep->msg.xtra = Relay_Heat;
-          previousHeaterOnSource[y] = Relay_Heat;
-        } else {
-          ep->msg.cell = MAX_CELLS;
-          ep->msg.tC = tsp->tVal;
-          ep->msg.xtra = Relay_Therm;
-          previousHeaterOnSource[y] = Relay_Therm;
-        }
+        if (tsp->heat > 0)
+          NewEvent(HeaterOn,tsp->cell,0,tsp->hVal,0,y+C_RELAY_TOTAL,previousHeaterOnSource[y] = Relay_Heat);
+        else NewEvent(HeaterOn,MAX_CELLS,0,tsp->tVal,0,y+C_RELAY_TOTAL,previousHeaterOnSource[y] = Relay_Therm);
         digitalWrite(relayPins[y], HIGH);
     //    Serial.printf("T:%d on prev: %d, %d\n",y,previousRelayState[y],y);
         previousRelayState[y] = HIGH;
       }
     } else if ((tsp->heat < 0 && tsp->therm < 1 && previousHeaterOnSource[y] != Relay_Therm)
          || (tsp->therm < 0 && tsp->heat < 1 && previousHeaterOnSource[y] != Relay_Heat)) {
-      Event* ep = NextEvent();
-      ep->msg.cmd = HeaterOff;
-      ep->msg.relay = y;
-      ep->msg.xtra = previousHeaterOnSource[y];
-      if (previousHeaterOnSource[y] == Relay_Heat) {
-        ep->msg.cell = tsp->cell;
-        ep->msg.tC = tsp->hVal;
-      } else {
-        ep->msg.cell = MAX_CELLS;
-        ep->msg.tC = tsp->tVal;
-      }
+      if (previousHeaterOnSource[y] == Relay_Heat)
+        NewEvent(HeaterOff,tsp->cell,0,tsp->hVal,0,y+C_RELAY_TOTAL,previousHeaterOnSource[y]);
+      else NewEvent(HeaterOff,MAX_CELLS,0,tsp->tVal,0,y+C_RELAY_TOTAL,previousHeaterOnSource[y]);
       previousHeaterOnSource[y] = Relay_Unused;
       digitalWrite(relayPins[y], LOW);
  //       Serial.printf("T:%d off prev: %d, %d\n",y,previousRelayState[y],y);
@@ -1106,9 +1100,9 @@ void checkStatus()
           // else leave it as-is
           break;
         case Relay_Charge:
-          if (rp->doSoC && (!st.stateOfChargeValid || st.stateOfCharge > rp->trip))
+          if (rp->doSoC && (!st.stateOfChargeValid || st.stateOfCharge > rp->rec))
             relay[y] = LOW; // off
-          else if (!rp->doSoC || (rp->doSoC && st.stateOfChargeValid && st.stateOfCharge < rp->rec))
+          else if (!rp->doSoC || (rp->doSoC && st.stateOfChargeValid && st.stateOfCharge < rp->trip))
             relay[y] = HIGH; // on
           // else leave it as-is
           break;
@@ -1142,20 +1136,15 @@ void checkStatus()
   watchDog.once_ms(CHECKSTATUS+WATCHDOGSLOP,doWatchDog);
 }
 
-void MsgEvent(EventMsg *mp) {
-  NextEvent(mp);
-}
 void WonSerData(const AMsg *mp)
 {
 //  Serial.printf("Msg: %d\n",mp->cmd);
   if (mp->cmd > FirstEvent && mp->cmd < LastEvent)
-    MsgEvent((EventMsg*)mp);
+    NextEvent((EventMsg*)mp);
   else switch(mp->cmd) {
     case DiscCell:
     case ConnCell: 
-      { Event* ep = NextEvent();
-      ep->msg.cmd = mp->cmd;
-      ep->msg.cell = ((SettingMsg*)mp)->val; }
+      NewEvent(mp->cmd,((SettingMsg*)mp)->val);
       break;
     case StatSets: statSets = *(StatSetts*)mp; break;
     case DynSets: 
@@ -1254,6 +1243,7 @@ void setup() {
   digitalWrite(BLUE_LED,0);
   outQ = xQueueCreate(12, sizeof(OutMsg));   // about 5 KB
   startServer();
+  NewEvent(Rebooted,MAX_CELLS,0,0,0,0,esp_reset_reason());
 }
 
 void loop() {
